@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Fix: in `buffer/ia-breadcrumb-modified.el`,
+  `ia/breadcrumb-modified--summarize-override` distributes ancestor
+  widths via water-filling, measures display columns (`string-width`),
+  charges short ancestors only their actual width, guards empty or
+  non-positive cutoffs, replaces `my-breadcrumb-ancestor-min-length`
+  with the `ia/breadcrumb-modified-ancestor-min-length` option, and
+  refreshes the mode and header lines when toggling
+  `ia/breadcrumb-modified-mode` or updating the option.
 - Fix: in `core/ia-core-utility.el`, `ia/load-dir-recursive` updates
   `load-path` before byte-recompiling, restricts compilation to the
   directories selected by `SUB-DIR-P`, prunes hidden, `.nosearch` and
