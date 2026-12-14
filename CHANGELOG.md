@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix: in `core/ia-core-utility.el`, `ia/feat-chunk` omits its body at
+  macroexpansion time when `ENABLE-P` is literally `nil`.
 - Doc: the layout files name their optional dependencies in their
   Commentary and the README; only `emacs-utils.el` carries the package
   `Package-Requires`.

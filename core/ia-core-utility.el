@@ -15,13 +15,15 @@
 
 (defmacro ia/feat-chunk (name enable-p &rest body)
   "Evaluate BODY when ENABLE-P is non-nil.
-NAME labels the group for a reader; it is not evaluated.  ENABLE-P is
-evaluated when the form runs, so a byte-compiled file tests the Emacs
-that loads it, not the Emacs that compiled it."
+NAME labels the group for a reader; it is not evaluated.  When ENABLE-P
+is literally nil, BODY is omitted at macroexpansion time.  Otherwise
+ENABLE-P is evaluated when the form runs, so a byte-compiled file tests
+the Emacs that loads it, not the Emacs that compiled it."
   (declare (indent 2))
   (ignore name)
-  `(when ,enable-p
-     ,@body))
+  (unless (null enable-p)
+    `(when ,enable-p
+       ,@body)))
 
 (eval-and-compile ;; For the function below in use with macros like use-package.
   (defvar-local ia/local-packages-dir nil

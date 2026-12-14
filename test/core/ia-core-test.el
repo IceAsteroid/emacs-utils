@@ -51,7 +51,16 @@
     (setq ia/test-feat-flag t)
     (eval '(ia/feat-chunk test ia/test-feat-flag
              (setq ia/test-feat-value t)))
-    (expect ia/test-feat-value :to-be t)))
+    (expect ia/test-feat-value :to-be t))
+  (it "omits the body at macroexpansion time when ENABLE-P is literally nil"
+    (let ((expanded nil))
+      (cl-letf (((symbol-function 'ia/test-feat-inner-macro)
+                 (cons 'macro (lambda () (setq expanded t) nil))))
+        (expect (macroexpand-all
+                 '(ia/feat-chunk test nil
+                    (ia/test-feat-inner-macro)))
+                :to-be nil)
+        (expect expanded :to-be nil)))))
 
 (describe "ia/load-dir-recursive"
   (it "passes FOLLOW-SYMLINKS to `byte-recompile-directory'"
