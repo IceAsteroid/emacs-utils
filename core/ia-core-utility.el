@@ -13,6 +13,26 @@
 (require 'package)
 (require 'package-vc)
 
+(defvar byte-compile-ignore-files)
+
+(defgroup ia/core-utility nil
+  "Customizations for core utilities."
+  :group 'convenience)
+
+(defcustom ia/load-dir-ignored-directories
+  (append '("test" "tests" "build" "doc" "docs")
+          vc-directory-exclusion-list)
+  "Directory basenames pruned by `ia/load-dir-recursive' when recursing.
+Each element is a directory name without a parent path.  Use this list
+to skip directories whose Emacs Lisp files should not be added to
+`load-path' or compiled (such as test suites) and version-control
+directories.  Subdirectories without Lisp files are already omitted
+from `load-path' automatically and do not need to be listed here.
+Hidden directories starting with `.' and subdirectories containing a
+`.nosearch' file are always pruned."
+  :group 'ia/core-utility
+  :type '(repeat string))
+
 (defmacro ia/feat-chunk (name enable-p &rest body)
   "Evaluate BODY when ENABLE-P is non-nil.
 NAME labels the group for a reader; it is not evaluated.  When ENABLE-P
@@ -30,32 +50,109 @@ the Emacs that loads it, not the Emacs that compiled it."
     "Local root directory for custom Emacs packages.
 This should be set per-file instead of global.  Used by
 `ia/load-dir-recursive' and `ia/package-vc-install-local'.")
-  (defun ia/load-dir--subdirs (root-dir)
-    "Return ROOT-DIR and all non-hidden subdirectories inside it."
-    (let ((dirs (list root-dir)))
-      (dolist (file (directory-files root-dir t "^[^.]"))
-        (when (file-directory-p file)
-          (push file dirs)
-          (setq dirs (append (ia/load-dir--subdirs file) dirs))))
-      (delete-dups dirs)))
+  (defun ia/load-dir--has-lisp-p (dir)
+    "Return non-nil if DIR directly contains an Emacs Lisp file."
+    (let ((files (directory-files dir t "\\`[^.].*\\.el\\(?:c\\|\\.gz\\)?\\'" t))
+          (found nil))
+      (while (and files (not found))
+        (unless (file-directory-p (car files))
+          (setq found t))
+        (setq files (cdr files)))
+      found))
+  (defun ia/load-dir--subdirs (root-dir &optional follow-symlinks visited nested-p)
+    "Return ROOT-DIR and its loadable subdirectories in top-down order.
+Skip hidden directories, subdirectories containing a `.nosearch' file,
+and directories whose basename is in `ia/load-dir-ignored-directories'.
+Include a subdirectory only when it directly contains an Emacs Lisp
+file, while still traversing intermediate directories.  ROOT-DIR itself
+is always included unless NESTED-P is non-nil.  Symlinked
+subdirectories are skipped unless FOLLOW-SYMLINKS is non-nil.  VISITED
+is an optional hash table of canonical directory names already
+traversed."
+    (let* ((root (directory-file-name (expand-file-name root-dir)))
+           (visited (or visited (make-hash-table :test #'equal)))
+           (canon (file-truename root))
+           (dirs nil))
+      (unless (gethash canon visited)
+        (puthash canon t visited)
+        (when (or (not nested-p) (ia/load-dir--has-lisp-p root))
+          (setq dirs (list root)))
+        (dolist (entry (directory-files root t "\\`[^.]"))
+          (let ((name (file-name-nondirectory entry)))
+            (when (and (file-directory-p entry)
+                       (or follow-symlinks
+                           (not (file-symlink-p entry)))
+                       (not (member name ia/load-dir-ignored-directories))
+                       (not (file-exists-p (expand-file-name ".nosearch" entry))))
+              (setq dirs
+                    (nconc dirs
+                           (ia/load-dir--subdirs entry follow-symlinks visited t)))))))
+      dirs))
+  (defun ia/load-dir--compile-dir (dir &optional arg force follow-symlinks)
+    "Byte-recompile Emacs Lisp files directly inside DIR.
+Subdirectories of DIR are not traversed.  ARG, FORCE and
+FOLLOW-SYMLINKS follow `byte-recompile-directory': ARG nil recompiles
+only files with an outdated `.elc' file; ARG 0 also compiles `.el'
+files without a `.elc' file without prompting; any other non-nil ARG
+prompts before compiling `.el' files without a `.elc' file.  FORCE
+non-nil recompiles up-to-date `.elc' files.  FOLLOW-SYMLINKS non-nil
+compiles symlinked `.el' files."
+    (require 'bytecomp)
+    (let ((default-directory (file-name-as-directory dir))
+          (ignore-files-regexp
+           (if byte-compile-ignore-files
+               (mapconcat #'identity byte-compile-ignore-files "\\|")
+             regexp-unmatchable))
+          (norm-arg (and arg (prefix-numeric-value arg))))
+      (dolist (source (directory-files dir t "\\`[^.]"))
+        (let ((file (file-name-nondirectory source)))
+          (when (and (not (file-directory-p source))
+                     (string-match-p emacs-lisp-file-regexp source)
+                     (file-readable-p source)
+                     (or follow-symlinks
+                         (not (file-symlink-p source)))
+                     (not (auto-save-file-name-p source))
+                     (not (equal file dir-locals-file))
+                     (not (string-match-p ignore-files-regexp source)))
+            (byte-recompile-file source force norm-arg))))))
   (defun ia/load-dir-recursive (dir &optional sub-dir-p arg force follow-symlinks)
-    "Add DIR under `ia/local-packages-dir' to `load-path' and compile it.
-SUB-DIR-P non-nil adds the subdirectories of DIR.  ARG, FORCE and
-FOLLOW-SYMLINKS are passed to `byte-recompile-directory'."
-    (let* ((default-directory (expand-file-name dir ia/local-packages-dir))
-           ;; Follow autoload file standard naming conventions: 'pkgname-autoloads.el' or 'autoloads.el'
-           (pkg-autoload (expand-file-name (format "%s-autoloads.el" dir) default-directory))
-           (generic-autoload (expand-file-name "autoloads.el" default-directory)))
-      (funcall 'byte-recompile-directory default-directory arg force follow-symlinks)
-      (add-to-list 'load-path default-directory)
-      ;; Handle subdirectories
-      (when sub-dir-p (normal-top-level-add-subdirs-to-load-path))
-      ;; Load autoload files
+    "Add DIR under `ia/local-packages-dir' to `load-path' and recompile it.
+If DIR is relative, resolve it against `ia/local-packages-dir'.
+SUB-DIR-P non-nil also adds and recompiles non-ignored subdirectories
+of DIR that contain Emacs Lisp files; when SUB-DIR-P is nil,
+subdirectories are neither added to `load-path' nor compiled.  ARG,
+FORCE and FOLLOW-SYMLINKS are passed to `ia/load-dir--compile-dir'.
+After updating `load-path' and recompiling, load `<name>-autoloads.el'
+or `autoloads.el' from DIR if present, and return the expanded DIR."
+    (let* ((root-dir
+            (if (file-name-absolute-p dir)
+                (directory-file-name (expand-file-name dir))
+              (directory-file-name
+               (expand-file-name
+                dir
+                (or ia/local-packages-dir
+                    (user-error
+                     "Cannot load local directory: `ia/local-packages-dir' is nil"))))))
+           (pkg-name (file-name-nondirectory root-dir))
+           (pkg-autoload (expand-file-name (format "%s-autoloads.el" pkg-name) root-dir))
+           (generic-autoload (expand-file-name "autoloads.el" root-dir)))
+      (unless (file-directory-p root-dir)
+        (user-error "Cannot load local directory: %S does not exist" root-dir))
+      (let ((dirs (if sub-dir-p
+                      (ia/load-dir--subdirs root-dir follow-symlinks)
+                    (list root-dir))))
+        ;; Update `load-path' before compiling so files can `require'
+        ;; sibling libraries in the same directory tree.
+        (dolist (d (reverse dirs))
+          (add-to-list 'load-path d))
+        (dolist (d dirs)
+          (ia/load-dir--compile-dir d arg force follow-symlinks)))
+      ;; Load autoload files.
       (cond
        ((file-exists-p pkg-autoload) (load pkg-autoload nil t))
        ((file-exists-p generic-autoload) (load generic-autoload nil t)))
       ;; Return for the caller.
-      default-directory)))
+      root-dir)))
 
 (defun ia/package-install (pkg)
   "Install PKG if not installed, and load the package immediately."

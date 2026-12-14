@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Fix: in `core/ia-core-utility.el`, `ia/load-dir-recursive` updates
+  `load-path` before byte-recompiling, restricts compilation to the
+  directories selected by `SUB-DIR-P`, prunes hidden, `.nosearch` and
+  `ia/load-dir-ignored-directories` subdirectories, omits non-Lisp
+  subdirectories from `load-path`, and validates `DIR` and
+  `ia/local-packages-dir`.
 - Fix: in `core/ia-core-utility.el`, `ia/feat-chunk` omits its body at
   macroexpansion time when `ENABLE-P` is literally `nil`.
 - Doc: the layout files name their optional dependencies in their
